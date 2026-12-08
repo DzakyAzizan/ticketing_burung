@@ -1,12 +1,9 @@
 {
   "functions": {
-    "**/*.php": {
-      "runtime": "vercel-php@0.7.3"
+    "api/index.php": {
+      "runtime": "vercel-php@0.7.3",
+      "includeFiles": "**"
     }
   },
-  "rewrites": [
-    { "source": "/", "destination": "/index.php" },
-    { "source": "/admin", "destination": "/admin/index.php" },
-    { "source": "/admin/", "destination": "/admin/index.php" }
-  ]
+  "rewrites": [{ "source": "/(.*)", "destination": "/api/index.php" }]
 }
