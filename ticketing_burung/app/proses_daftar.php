@@ -2,185 +2,359 @@
 
 include "config/koneksi.php";
 
-
-/* =========================================================
-   CEK REQUEST
-========================================================= */
-
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     header("Location: index.php");
     exit;
 }
 
+$kelas_id      = (int) ($_POST['kelas_id'] ?? 0);
+$nama          = trim($_POST['nama'] ?? '');
+$no_hp         = trim($_POST['no_hp'] ?? '');
+$alamat        = trim($_POST['alamat'] ?? '');
+$nama_burung   = trim($_POST['nama_burung'] ?? '');
+$jenis_burung  = trim($_POST['jenis_burung'] ?? '');
 
-/* =========================================================
-   AMBIL & VALIDASI DATA FORM
-========================================================= */
-
-$tiket_id   = isset($_POST['tiket_id']) ? intval($_POST['tiket_id']) : 0;
-$kode_tiket = isset($_POST['kode_tiket']) ? trim($_POST['kode_tiket']) : '';
-$metode     = isset($_POST['metode']) ? trim($_POST['metode']) : '';
-
-if ($tiket_id <= 0 || $kode_tiket == '' || $metode == '') {
-    die("Data pembayaran belum lengkap.");
+if (
+    $kelas_id <= 0 ||
+    $nama === '' ||
+    $no_hp === '' ||
+    $nama_burung === '' ||
+    $jenis_burung === ''
+) {
+    echo "<script>
+        alert('Data pendaftaran belum lengkap.');
+        history.back();
+    </script>";
+    exit;
 }
 
-$metodeValid = ['Transfer Bank', 'QRIS', 'Cash'];
-if (!in_array($metode, $metodeValid)) {
-    die("Metode pembayaran tidak valid.");
+/*
+|--------------------------------------------------------------------------
+| Ambil data kelas
+|--------------------------------------------------------------------------
+*/
+
+$stmt = mysqli_prepare($conn, "
+    SELECT
+        k.id,
+        k.lomba_id,
+        k.nama_kelas,
+        k.jenis_burung,
+        k.harga,
+        k.kuota,
+        k.status,
+        l.nama_lomba,
+        l.tanggal
+    FROM kelas_lomba k
+    INNER JOIN lomba l ON l.id = k.lomba_id
+    WHERE k.id = ?
+      AND k.status = 'aktif'
+      AND l.status = 'aktif'
+    LIMIT 1
+");
+
+mysqli_stmt_bind_param($stmt, "i", $kelas_id);
+mysqli_stmt_execute($stmt);
+
+$result = mysqli_stmt_get_result($stmt);
+$kelas = mysqli_fetch_assoc($result);
+
+mysqli_stmt_close($stmt);
+
+if (!$kelas) {
+    echo "<script>
+        alert('Kelas lomba tidak ditemukan atau sudah tidak aktif.');
+        window.location='index.php';
+    </script>";
+    exit;
 }
 
+/*
+|--------------------------------------------------------------------------
+| Cek kuota
+|--------------------------------------------------------------------------
+*/
 
-/* =========================================================
-   CEK TIKET
-========================================================= */
-
-$kode_sql = mysqli_real_escape_string($conn, $kode_tiket);
-
-$queryTiket = mysqli_query($conn, "
-    SELECT id, harga, status
+$stmt = mysqli_prepare($conn, "
+    SELECT COUNT(*) AS jumlah
     FROM tiket
-    WHERE id = '$tiket_id'
-    AND kode_tiket = '$kode_sql'
-    LIMIT 1
+    WHERE kelas_id = ?
+      AND status <> 'batal'
 ");
 
-if (!$queryTiket) {
-    die("Gagal mengecek tiket: " . mysqli_error($conn));
+mysqli_stmt_bind_param($stmt, "i", $kelas_id);
+mysqli_stmt_execute($stmt);
+
+$result = mysqli_stmt_get_result($stmt);
+$dataKuota = mysqli_fetch_assoc($result);
+
+mysqli_stmt_close($stmt);
+
+$jumlahPeserta = (int) $dataKuota['jumlah'];
+
+if ($jumlahPeserta >= (int) $kelas['kuota']) {
+    echo "<script>
+        alert('Maaf, kuota kelas ini sudah penuh.');
+        window.location='daftar.php?kelas={$kelas_id}';
+    </script>";
+    exit;
 }
 
-$tiket = mysqli_fetch_assoc($queryTiket);
+/*
+|--------------------------------------------------------------------------
+| Generate kode peserta
+|--------------------------------------------------------------------------
+*/
 
-if (!$tiket) {
-    die("Tiket tidak ditemukan.");
-}
+$kodePeserta = 'PSR-' . date('YmdHis') . '-' . rand(100, 999);
 
-if ($tiket['status'] == 'batal') {
-    die("Tiket ini sudah dibatalkan dan tidak dapat melakukan pembayaran.");
-}
+/*
+|--------------------------------------------------------------------------
+| Generate kode tiket
+|--------------------------------------------------------------------------
+*/
 
+$kodeTiket = 'TKT-' . date('YmdHis') . '-' . rand(100, 999);
 
-/* =========================================================
-   CEK FILE UPLOAD
-========================================================= */
+/*
+|--------------------------------------------------------------------------
+| Mulai transaksi
+|--------------------------------------------------------------------------
+*/
 
-if (!isset($_FILES['bukti'])) {
-    die("Bukti pembayaran wajib diupload.");
-}
+mysqli_begin_transaction($conn);
 
-if ($_FILES['bukti']['error'] !== UPLOAD_ERR_OK) {
-    switch ($_FILES['bukti']['error']) {
-        case UPLOAD_ERR_INI_SIZE:
-        case UPLOAD_ERR_FORM_SIZE:
-            die("Ukuran file terlalu besar.");
-        case UPLOAD_ERR_PARTIAL:
-            die("File hanya terupload sebagian.");
-        case UPLOAD_ERR_NO_FILE:
-            die("Bukti pembayaran wajib diupload.");
-        default:
-            die("Terjadi kesalahan saat upload file.");
+try {
+
+    /*
+    |--------------------------------------------------------------------------
+    | Simpan peserta
+    |--------------------------------------------------------------------------
+    */
+
+    $stmt = mysqli_prepare($conn, "
+        INSERT INTO peserta
+        (
+            kode_peserta,
+            nama,
+            no_hp,
+            alamat
+        )
+        VALUES (?, ?, ?, ?)
+    ");
+
+    mysqli_stmt_bind_param(
+        $stmt,
+        "ssss",
+        $kodePeserta,
+        $nama,
+        $no_hp,
+        $alamat
+    );
+
+    if (!mysqli_stmt_execute($stmt)) {
+        throw new Exception("Gagal menyimpan data peserta.");
     }
-}
 
-$file = $_FILES['bukti'];
+    $peserta_id = mysqli_insert_id($conn);
 
+    mysqli_stmt_close($stmt);
 
-/* =========================================================
-   BATAS UKURAN FILE (MAKSIMAL 4 MB)
-========================================================= */
+    /*
+    |--------------------------------------------------------------------------
+    | Simpan burung
+    |--------------------------------------------------------------------------
+    */
 
-$maxSize = 4 * 1024 * 1024;
-
-if ($file['size'] > $maxSize) {
-    die("Ukuran file terlalu besar. Maksimal 4 MB.");
-}
-
-if ($file['size'] <= 0) {
-    die("File pembayaran tidak valid.");
-}
-
-
-/* =========================================================
-   CEK EXTENSION & MIME TYPE
-========================================================= */
-
-$extension = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
-$allowedExtension = ['jpg', 'jpeg', 'png', 'pdf'];
-
-if (!in_array($extension, $allowedExtension)) {
-    die("Format file tidak diperbolehkan. Gunakan JPG, JPEG, PNG atau PDF.");
-}
-
-$finfo = finfo_open(FILEINFO_MIME_TYPE);
-if (!$finfo) {
-    die("Server tidak dapat memeriksa jenis file.");
-}
-
-$mime = finfo_file($finfo, $file['tmp_name']);
-finfo_close($finfo);
-
-$allowedMime = ['image/jpeg', 'image/png', 'application/pdf'];
-if (!in_array($mime, $allowedMime)) {
-    die("Jenis file tidak valid.");
-}
-
-
-/* =========================================================
-   KONVERSI FILE MENJADI TEKS BASE64 (UNTUK VERCEL)
-========================================================= */
-
-$fileContent = file_get_contents($file['tmp_name']);
-if ($fileContent === false) {
-    die("Gagal membaca file bukti pembayaran.");
-}
-
-$buktiBase64     = 'data:' . $mime . ';base64,' . base64_encode($fileContent);
-$buktiBase64_sql = mysqli_real_escape_string($conn, $buktiBase64);
-$metode_sql      = mysqli_real_escape_string($conn, $metode);
-
-
-/* =========================================================
-   CEK & SIMPAN DATA PEMBAYARAN KE DATABASE
-========================================================= */
-
-$cekPembayaran = mysqli_query($conn, "
-    SELECT id
-    FROM pembayaran
-    WHERE tiket_id = '$tiket_id'
-    LIMIT 1
-");
-
-if (!$cekPembayaran) {
-    die("Gagal mengecek data pembayaran: " . mysqli_error($conn));
-}
-
-if (mysqli_num_rows($cekPembayaran) > 0) {
-    $query = mysqli_query($conn, "
-        UPDATE pembayaran
-        SET
-            metode = '$metode_sql',
-            bukti = '$buktiBase64_sql',
-            status = 'menunggu',
-            tanggal_bayar = NOW()
-        WHERE tiket_id = '$tiket_id'
+    $stmt = mysqli_prepare($conn, "
+        INSERT INTO burung
+        (
+            peserta_id,
+            nama_burung,
+            jenis_burung
+        )
+        VALUES (?, ?, ?)
     ");
-} else {
-    $query = mysqli_query($conn, "
-        INSERT INTO pembayaran (tiket_id, metode, bukti, status, tanggal_bayar)
-        VALUES ('$tiket_id', '$metode_sql', '$buktiBase64_sql', 'menunggu', NOW())
+
+    mysqli_stmt_bind_param(
+        $stmt,
+        "iss",
+        $peserta_id,
+        $nama_burung,
+        $jenis_burung
+    );
+
+    if (!mysqli_stmt_execute($stmt)) {
+        throw new Exception("Gagal menyimpan data burung.");
+    }
+
+    $burung_id = mysqli_insert_id($conn);
+
+    mysqli_stmt_close($stmt);
+
+    /*
+    |--------------------------------------------------------------------------
+    | Cari gantangan kosong
+    |--------------------------------------------------------------------------
+    */
+
+    $stmt = mysqli_prepare($conn, "
+        SELECT id
+        FROM gantangan
+        WHERE lomba_id = ?
+          AND status = 'tersedia'
+        ORDER BY id ASC
+        LIMIT 1
+        FOR UPDATE
     ");
+
+    mysqli_stmt_bind_param(
+        $stmt,
+        "i",
+        $kelas['lomba_id']
+    );
+
+    if (!mysqli_stmt_execute($stmt)) {
+        throw new Exception("Gagal mencari gantangan.");
+    }
+
+    $result = mysqli_stmt_get_result($stmt);
+    $gantangan = mysqli_fetch_assoc($result);
+
+    mysqli_stmt_close($stmt);
+
+    /*
+    |--------------------------------------------------------------------------
+    | Kalau gantangan tersedia, langsung pesan
+    |--------------------------------------------------------------------------
+    */
+
+    $gantangan_id = null;
+
+    if ($gantangan) {
+
+        $gantangan_id = (int) $gantangan['id'];
+
+        $stmt = mysqli_prepare($conn, "
+            UPDATE gantangan
+            SET status = 'terisi'
+            WHERE id = ?
+        ");
+
+        mysqli_stmt_bind_param(
+            $stmt,
+            "i",
+            $gantangan_id
+        );
+
+        if (!mysqli_stmt_execute($stmt)) {
+            throw new Exception("Gagal mengunci gantangan.");
+        }
+
+        mysqli_stmt_close($stmt);
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Simpan tiket
+    |--------------------------------------------------------------------------
+    */
+
+    $harga = (float) $kelas['harga'];
+
+    $stmt = mysqli_prepare($conn, "
+        INSERT INTO tiket
+        (
+            kode_tiket,
+            lomba_id,
+            kelas_id,
+            peserta_id,
+            burung_id,
+            gantangan_id,
+            harga,
+            status
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'menunggu')
+    ");
+
+    mysqli_stmt_bind_param(
+        $stmt,
+        "siiiiid",
+        $kodeTiket,
+        $kelas['lomba_id'],
+        $kelas_id,
+        $peserta_id,
+        $burung_id,
+        $gantangan_id,
+        $harga
+    );
+
+    if (!mysqli_stmt_execute($stmt)) {
+        throw new Exception("Gagal membuat tiket.");
+    }
+
+    $tiket_id = mysqli_insert_id($conn);
+
+    mysqli_stmt_close($stmt);
+
+    /*
+    |--------------------------------------------------------------------------
+    | Buat data pembayaran
+    |--------------------------------------------------------------------------
+    */
+
+    $stmt = mysqli_prepare($conn, "
+        INSERT INTO pembayaran
+        (
+            tiket_id,
+            metode,
+            status
+        )
+        VALUES (?, 'Transfer Bank', 'menunggu')
+    ");
+
+    mysqli_stmt_bind_param(
+        $stmt,
+        "i",
+        $tiket_id
+    );
+
+    if (!mysqli_stmt_execute($stmt)) {
+        throw new Exception("Gagal membuat data pembayaran.");
+    }
+
+    mysqli_stmt_close($stmt);
+
+    /*
+    |--------------------------------------------------------------------------
+    | Commit
+    |--------------------------------------------------------------------------
+    */
+
+    mysqli_commit($conn);
+
+    /*
+    |--------------------------------------------------------------------------
+    | Redirect ke tiket
+    |--------------------------------------------------------------------------
+    */
+
+    header(
+        "Location: tiket.php?kode=" .
+        urlencode($kodeTiket)
+    );
+
+    exit;
+
+} catch (Exception $e) {
+
+    mysqli_rollback($conn);
+
+    echo "<script>
+        alert(" . json_encode($e->getMessage()) . ");
+        history.back();
+    </script>";
+
+    exit;
 }
-
-if (!$query) {
-    die("Gagal menyimpan pembayaran:<br>" . mysqli_error($conn));
-}
-
-
-/* =========================================================
-   BERHASIL
-========================================================= */
-
-header("Location: bayar.php?kode=" . urlencode($kode_tiket));
-exit;
-
 ?>
