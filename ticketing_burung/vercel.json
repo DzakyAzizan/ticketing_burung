@@ -1,15 +1,8 @@
 {
   "functions": {
-    "api/**/*.php": {
+    "api/index.php": {
       "runtime": "vercel-php@0.7.3"
     }
   },
-  "rewrites": [
-    { "source": "/", "destination": "/api/index.php" },
-    { "source": "/(.*\\.php)", "destination": "/api/$1" },
-    { "source": "/admin", "destination": "/api/admin/index.php" },
-    { "source": "/admin/", "destination": "/api/admin/index.php" },
-    { "source": "/admin/:folder/", "destination": "/api/admin/:folder/index.php" },
-    { "source": "/admin/:folder", "destination": "/api/admin/:folder/index.php" }
-  ]
+  "rewrites": [{ "source": "/(.*)", "destination": "/api/index.php" }]
 }
