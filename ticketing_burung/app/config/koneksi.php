@@ -6,8 +6,8 @@
 
 $host     = "gateway01.ap-southeast-1.prod.aws.tidbcloud.com"; // Ganti dengan Host TiDB Cloud kamu
 $port     = 4000;
-$user     = "USERNAME_TIDB_KAMU.root"; // Ganti dengan Username TiDB Cloud kamu
-$password = "PASSWORD_TIDB_KAMU";      // Ganti dengan Password TiDB Cloud kamu
+$user     = "3WBYnU9kGafnPjC.root"; // Ganti dengan Username TiDB Cloud kamu
+$password = "T1nGdjFJDT8Uo3QB";      // Ganti dengan Password TiDB Cloud kamu
 $database = "ticketing_burung";
 
 
