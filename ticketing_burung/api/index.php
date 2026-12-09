@@ -1,6 +1,8 @@
 <?php
 
 header('Content-Type: text/html; charset=UTF-8');
+ini_set('display_errors', '1');
+error_reporting(E_ALL);
 
 $appRoot = realpath(__DIR__ . '/../app');
 $uriPath = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
