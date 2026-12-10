@@ -340,9 +340,11 @@ try {
     */
 
     header(
-        "Location: tiket.php?kode=" .
-        urlencode($kodeTiket)
-    );
+    "Location: riwayat.php?hp=" .
+    urlencode($no_hp) .
+    "&baru=" .
+    urlencode($kodeTiket)
+);
 
     exit;
 

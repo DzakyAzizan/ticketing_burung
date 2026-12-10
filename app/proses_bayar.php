@@ -212,6 +212,6 @@ if (!$query) {
 /* =========================================================
    BERHASIL
 ========================================================= */
-header("Location: bayar.php?kode=" . urlencode($kode_tiket));
+header("Location: riwayat.php?kode=" . urlencode($kode_tiket) . "&status=terkirim");
 exit;
 ?>
