@@ -1,6 +1,6 @@
 <?php
 
-$adminBase = "/ticketing_burung/admin/";
+$adminBase = "/admin/";
 
 $currentPage = basename($_SERVER['PHP_SELF']);
 
